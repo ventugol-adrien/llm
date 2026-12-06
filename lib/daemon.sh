@@ -7,7 +7,7 @@ readonly _LIB_DAEMON_LOADED=1
 
 LLM_MODELS_PRESET="${LLM_MODELS_PRESET:-${XDG_CONFIG_HOME:-$HOME/.config}/llm/models.ini}"
 LLM_MODELS_MAX="${LLM_MODELS_MAX:-1}"
-LLM_SERVER_EXEC=${LLM_SERVER_EXEC:-"/home/adrien/Dev/llama.cpp/build/bin/llama-server"}
+LLM_SERVER_EXEC=${LLM_SERVER_EXEC:-"/home/adrien/Dev/llama.cpp/build-vulkan/bin/llama-server"}
 
 RUN_DIR="${XDG_RUNTIME_DIR:-/tmp/llm-$(id -u)}"
 mkdir -p -m 0700 "$RUN_DIR"
