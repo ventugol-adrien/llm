@@ -1,17 +1,11 @@
 [project]
 name = "llm"
-version = "0.1.1"
+version = "0.1.2"
 description = "High-speed unified LLM server, CLI, and library"
 readme = "README.md"
 authors = [{ name = "Adrien Ventugol", email = "ventugol.adrien@gmail.com" }]
-requires-python = ">=3.14"
-dependencies = [
-    "fastapi>=0.162.5",
-    "httpx>=0.28.1",
-    "pydantic>=2.14.3",
-    "pyyaml>=6.0",
-    "uvicorn>=0.54.0",
-]
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28.1", "pyyaml>=6.0"]
 
 [build-system]
 requires = ["setuptools>=68.0"]

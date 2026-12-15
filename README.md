@@ -9,7 +9,7 @@ Requirements:
 
 - Linux, Bash, curl with `--fail-with-body` support, jq, file, base64, realpath,
   flock, and llama-server
-- Python 3.14 or newer and uv for installation, YAML schemas, or the Python API
+- Python 3.12 or newer and uv for installation, YAML schemas, or the Python API
 - A llama.cpp build with `llama-server` and the model backends you need
 
 The daemon default for `LLM_SERVER_EXEC` is
@@ -31,6 +31,11 @@ environment activated (or the required executables on `PATH`) when YAML schema
 support is used. To use the Python API, run your program with the project's
 `.venv` interpreter or install the package in the environment where the program
 runs.
+
+To share an existing SD environment, activate it and run `uv pip install .`
+from this project instead of syncing it. Use Python 3.12 or 3.13 for `sd-core`
+(3.12 for the local ROCm wheels). To include semantic image scoring, install
+both local projects together: `uv pip install . '../sd/sd-instruments[llm]'`.
 
 The daemon reads model presets from
 `${XDG_CONFIG_HOME:-$HOME/.config}/llm/models.ini`. The example presets are
@@ -304,6 +309,10 @@ environment values. Defaults match the CLI: 4096 total tokens, 1024 thinking
 tokens, temperature 0.8, and model `qwen3.5-4bunc`.
 
 The keyword-only `model` option selects a preset, overriding `LLM_MODEL_NAME`. `None` uses the environment or `qwen3.5-4bunc`; blank names are rejected. Batch requests and their warmup use the same selected model.
+
+`generate` also accepts a keyword-only integer `seed`. Use
+`await engine.embed(text, model="your-embedding-preset")` to get a single
+vector from `/v1/embeddings`. The selected preset must support embeddings.
 
 `LLMEngine(parallel=None, sock=None)` uses `LLM_PARALLEL` (1) and `SOCK`, or
 the CLI's runtime socket default. `LLM_BASE_URL` overrides the HTTP base URL,

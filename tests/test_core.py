@@ -58,6 +58,25 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(expected["reasoning_budget_tokens"], 1024)
         self.assertEqual(expected["model"], "qwen3.5-4bunc")
 
+    async def test_seed_and_embedding(self):
+        await self.engine.generate("describe", seed=42)
+        self.assertEqual(self.server.requests[-1]["seed"], 42)
+
+        def handler(request):
+            if request.url.path == "/health":
+                return httpx.Response(200)
+            self.assertEqual(request.url.path, "/v1/embeddings")
+            payload = json.loads(request.content)
+            self.assertEqual(payload["model"], "embedding")
+            vector = [0.5, -1.0] if payload["input"] == "describe" else [True]
+            return httpx.Response(200, json={"data": [{"embedding": vector}]})
+
+        await self.engine.close()
+        self.engine._client = httpx.AsyncClient(base_url="http://localhost", transport=httpx.MockTransport(handler))
+        self.assertEqual(await self.engine.embed("describe", model="embedding"), [0.5, -1.0])
+        with self.assertRaisesRegex(ValueError, "embedding vector"):
+            await self.engine.embed("invalid", model="embedding")
+
     async def test_model_selection_and_warmup(self):
         with patch.dict(os.environ, {"LLM_MODEL_NAME": "environment-model"}):
             await self.engine.generate("hello")

@@ -223,14 +223,39 @@ class LLMEngine:
         temperature: float | None = None, stop_sequence: str | None = None,
         max_thinking_tokens: int | None = None, files: Sequence[str | Path] | None = None,
         schema: str | Path | None = None,
-        *, model: str | None = None,
+        *, model: str | None = None, seed: int | None = None,
     ) -> str:
         payload = await asyncio.to_thread(
             self._payload, prompt, system, max_tokens, temperature, stop_sequence,
             max_thinking_tokens, files, schema, model=model,
         )
+        if seed is not None:
+            payload["seed"] = _integer(seed, "seed")
         await self.ensure_started()
         return await self._generate(payload)
+
+    async def embed(self, text: str, *, model: str) -> list[float]:
+        """Embed one string using a llama-server embedding preset."""
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("a nonempty embedding input is required")
+        payload = {"model": _model_name(model), "input": text, "encoding_format": "float"}
+        await self.ensure_started()
+        async with self._sem:
+            response = await self._get_client().post("/v1/embeddings", json=payload)
+            response.raise_for_status()
+        body = response.json()
+        if isinstance(body, dict) and body.get("error"):
+            raise RuntimeError(f"llama-server error: {body['error']}")
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+            raise ValueError("expected one embedding in response")
+        vector = data[0].get("embedding")
+        if not isinstance(vector, list) or not vector or not all(
+            isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+            for x in vector
+        ):
+            raise ValueError("expected a nonempty finite embedding vector")
+        return vector
 
     async def generate_parallel(
         self, prompts: Sequence[str], system: str | None = None, max_tokens: int | None = None,
