@@ -339,6 +339,14 @@ requests/streams finish.
   managed daemon before changing startup options or presets; those options do
   not reconfigure a running process.
 
+## Builds and releases
+
+Run `uv build` to create the wheel and source archive in `dist/` locally.
+Every push to `master` saves both files as the `dist` GitHub Actions artifact
+and publishes them on a GitHub release if `v<project.version>` is missing.
+Existing releases are unchanged. Run **Build and release** manually on `master`
+to retry. With no version tags, a manual run builds the initial commit instead.
+
 ## Tests
 
 ```sh
