@@ -1,7 +1,10 @@
 name: Build and release
 
 on:
-  workflow_call:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
 
 permissions:
   contents: write
