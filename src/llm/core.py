@@ -51,6 +51,24 @@ def _content(data: object, field: str) -> str | None:
     return content
 
 
+def _loaded_models(data: object) -> list[str]:
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise ValueError("llama-server models response has no data array")
+    models: list[str] = []
+    for item in data["data"]:
+        if not isinstance(item, dict):
+            raise ValueError("llama-server models response contains an invalid model")
+        name, status = item.get("id"), item.get("status")
+        if not isinstance(name, str) or not name or not isinstance(status, dict):
+            raise ValueError("llama-server models response contains an invalid model")
+        state = status.get("value")
+        if not isinstance(state, str):
+            raise ValueError("llama-server models response contains an invalid model status")
+        if state in ("loaded", "loading", "sleeping"):
+            models.append(name)
+    return models
+
+
 class LLMEngine:
     """Async llama-server client with CLI-equivalent options over a Unix domain socket."""
 
@@ -135,6 +153,38 @@ class LLMEngine:
                 raise subprocess.CalledProcessError(status, [executable, "--ensure-daemon"])
             health = await client.get("/health", timeout=5.0)
             health.raise_for_status()
+
+    async def unload_all(self) -> None:
+        """Unload every active model and wait for its process to exit."""
+        acquired = 0
+        try:
+            for _ in range(self.parallel):
+                await self._sem.acquire()
+                acquired += 1
+            await self.ensure_started()
+            client = self._get_client()
+            response = await client.get("/models")
+            response.raise_for_status()
+            models = _loaded_models(response.json())
+            for model in models:
+                response = await client.post(
+                    "/models/unload", params={"wait": "1"}, json={"model": model},
+                )
+                response.raise_for_status()
+                result = response.json()
+                if not isinstance(result, dict) or result.get("success") is not True:
+                    raise RuntimeError(f"llama-server failed to unload model {model}")
+
+            response = await client.get("/models")
+            response.raise_for_status()
+            remaining = _loaded_models(response.json())
+            if remaining:
+                raise RuntimeError(
+                    f"llama-server models are still active after unload: {', '.join(remaining)}"
+                )
+        finally:
+            for _ in range(acquired):
+                self._sem.release()
 
     def _payload(
         self, prompt: str, system: str | None, max_tokens: int | None,

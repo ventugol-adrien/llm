@@ -314,6 +314,12 @@ The keyword-only `model` option selects a preset, overriding `LLM_MODEL_NAME`. `
 `await engine.embed(text, model="your-embedding-preset")` to get a single
 vector from `/v1/embeddings`. The selected preset must support embeddings.
 
+Use `await engine.unload_all()` to unload active models while keeping the
+router running. It waits for each model process to exit before returning, then
+checks that no models remain active. This engine's in-flight requests finish
+before unloading; coordinate other clients too, since they can load a model
+again as soon as unloading starts or after this method returns.
+
 `LLMEngine(parallel=None, sock=None)` uses `LLM_PARALLEL` (1) and `SOCK`, or
 the CLI's runtime socket default. `LLM_BASE_URL` overrides the HTTP base URL,
 still using the Unix socket; it is a URL prefix, not an alternative transport.

@@ -77,6 +77,37 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "embedding vector"):
             await self.engine.embed("invalid", model="embedding")
 
+    async def test_unload_all_waits_for_active_models(self):
+        states = {"loaded-model": "loaded", "sleeping-model": "sleeping", "cold-model": "unloaded"}
+        unloaded = []
+
+        def handler(request):
+            if request.url.path == "/health":
+                return httpx.Response(200)
+            if request.url.path == "/models" and request.method == "GET":
+                return httpx.Response(200, json={
+                    "data": [
+                        {"id": name, "status": {"value": state}}
+                        for name, state in states.items()
+                    ],
+                    "object": "list",
+                })
+            if request.url.path == "/models/unload" and request.method == "POST":
+                self.assertEqual(request.url.params.get("wait"), "1")
+                model = json.loads(request.content)["model"]
+                unloaded.append(model)
+                states[model] = "unloaded"
+                return httpx.Response(200, json={"success": True})
+            return httpx.Response(404)
+
+        await self.engine.close()
+        self.engine._client = httpx.AsyncClient(
+            base_url="http://localhost", transport=httpx.MockTransport(handler),
+        )
+        await self.engine.unload_all()
+        self.assertCountEqual(unloaded, ["loaded-model", "sleeping-model"])
+        self.assertEqual(states["cold-model"], "unloaded")
+
     async def test_model_selection_and_warmup(self):
         with patch.dict(os.environ, {"LLM_MODEL_NAME": "environment-model"}):
             await self.engine.generate("hello")
