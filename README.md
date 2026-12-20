@@ -68,9 +68,9 @@ export LLAMA_SOCKET="${XDG_RUNTIME_DIR:-/tmp/llm-$(id -u)}/llama-shared.sock"
 ```
 
 ```sh
-export LLM_MODEL_NAME=qwen3.5-4bunc
+export LLM_MODEL_NAME=my-model
 ./bin/llm --system "Be concise." "Explain KV caching"
-./bin/llm --model qwen3.5-9bunc "Use a different model"
+./bin/llm --model another-model "Use a different model"
 ./bin/llm --stream --max-tokens 256 "Write a poem"
 ./bin/llm --file ./notes.txt --schema ./schema.yaml "Summarize this file"
 ./bin/llm --batch --parallel 4 "First prompt" "Second prompt"
@@ -83,7 +83,7 @@ To call the remote HTTPS endpoint instead of the local Unix-socket CLI:
 curl --fail-with-body --silent --show-error \
   https://llm.taile72000.ts.net/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  --data '{"model":"qwen3.5-4bunc","messages":[{"role":"user","content":"What is 2 + 2?"}],"max_tokens":512,"temperature":0}'
+  --data '{"model":"my-model","messages":[{"role":"user","content":"What is 2 + 2?"}],"max_tokens":512,"temperature":0}'
 ```
 
 ## Options
@@ -109,12 +109,12 @@ Run `llm --help` for the complete flag list. The prompt options are:
 Flags override their corresponding environment variables. An explicitly empty
 value can clear an environment setting where supported. Request defaults are
 `LLM_MAX_TOKENS=4096`, `LLM_TEMPERATURE=0.8`,
-`LLM_MAX_THINKING_TOKENS=1024`, and `LLM_MODEL_NAME=qwen3.5-4bunc`.
+`LLM_MAX_THINKING_TOKENS=1024`, and the package's default model preset.
 `LLM_SYSTEM`, `LLM_STOP_SEQUENCE`, `LLM_FILES` (a JSON array of paths), and
 `LLM_SCHEMA` have no default value. `--file` replaces the environment file
 list. `--stop-sequence` takes one literal string, not JSON.
 
-`--model NAME` (or `-m NAME`) selects a router preset for every request, including streaming and batch warmup. It overrides `LLM_MODEL_NAME`, which defaults to `qwen3.5-4bunc` when unset or empty. An explicitly empty or whitespace-only `--model` is rejected. A model name is not a GGUF path.
+`--model NAME` (or `-m NAME`) selects a router preset for every request, including streaming and batch warmup. It overrides `LLM_MODEL_NAME`, which defaults to the package's default preset when unset or empty. An explicitly empty or whitespace-only `--model` is rejected. A model name is not a GGUF path.
 
 `--schema schema.yaml` accepts a standard JSON Schema written in YAML, not a response_format wrapper:
 
@@ -138,6 +138,23 @@ delimiters. It does not replace the total `--max-tokens` limit.
 
 Local paths are resolved before reading. Text files become text content parts; images, audio, and video are base64-encoded into llama-server's `image_url`, `input_audio`, and `input_video` content parts. Other binary types (including PDF) are rejected. Multimodal input requires a compatible model and `mmproj` in its preset. Video also requires a server built with video support. No server-side `--media-path` access is needed.
 
+For image captioning, define a preset using a vision-capable model and its
+projection file. Disable reasoning if the model supports that preset option.
+Pass the temperature explicitly because the CLI overrides the preset's
+sampling defaults:
+
+```ini
+[captioner]
+model = /absolute/path/to/vision-model.gguf
+mmproj = /absolute/path/to/mmproj.gguf
+reasoning = off
+```
+
+```sh
+llm --model captioner --temperature 0.2 --file photo.jpg \
+  "Describe what is visible in one sentence."
+```
+
 ## Daemon
 
 A healthy socket is reused; otherwise the CLI starts `LLM_SERVER_EXEC` (default `/home/adrien/Dev/llama.cpp/build/bin/llama-server`) in router mode. `SOCK` or `--socket` overrides the socket path. The default is `${XDG_RUNTIME_DIR:-/tmp/llm-UID}/llama-shared.sock`. Runtime PID, lock, and log files live in that runtime directory. Startup errors identify the log file.
@@ -152,12 +169,12 @@ ln -s /home/adrien/dev/packages/llm/.config/llm "${XDG_CONFIG_HOME:-$HOME/.confi
 
 If the destination already exists, merge it rather than overwriting it. The
 daemon reads `${XDG_CONFIG_HOME:-$HOME/.config}/llm/models.ini`;
-`LLM_MODELS_PRESET` overrides that path. The example presets reference five
-local models with absolute paths; update those paths for another machine. Each
-named section is the model name clients send in the `model` request field. It
-contains the model's GGUF and, for multimodal models, its `mmproj` file. `[*]`
-holds shared server options, which a model-specific section can override. See
-llama.cpp's server documentation for the supported preset keys.
+`LLM_MODELS_PRESET` overrides that path. The checked-in example presets use
+machine-specific absolute paths; replace them with paths to your own models.
+Each named section is the model name clients send in the `model` request
+field. It contains the model's GGUF and, for multimodal models, its `mmproj`
+file. `[*]` holds shared server options, which a model-specific section can
+override. See llama.cpp's server documentation for the supported preset keys.
 
 For example, a minimal preset for another model can be added as:
 
@@ -172,8 +189,8 @@ ctx-size = 16384
 
 Lifecycle transitions are reported on stderr with a `[llm]` prefix: `starting`, `loading`, `ready`, `reused`, `stopping`, `stopped`, and `failed`. Loading is reported once while waiting for router readiness, without periodic progress messages. Status messages do not contaminate stdout, so model output can still be piped to other tools. The daemon library reports the same transitions; health probes remain silent. These are synchronous supervision updates, not continuous monitoring of an idle server.
 
-The supplied presets use `parallel = 1`, `ctx-size = 32768`, batch and ubatch
-sizes of 512, and `sleep-idle-seconds = 960`. Optional `LLM_PARALLEL`,
+Shared options can set `parallel`, `ctx-size`, batch and ubatch sizes, and
+idle-sleep duration. Optional `LLM_PARALLEL`,
 `LLM_CTX_SIZE`, `LLM_BATCH_SIZE`, `LLM_IDLE_SLEEP`, and
 `LLM_SPEC_DRAFT_N_MAX` environment overrides are passed as server arguments,
 taking precedence over presets. These affect newly started routers, not an
@@ -201,13 +218,10 @@ directory again at boot before starting the daemon because `/run` is
 ephemeral. Check directory traversal and socket permissions with `stat`;
 avoid making the socket world-accessible.
 
-The Qwen3.8 preset uses embedded MTP heads (`spec-type = draft-mtp`) with a
-three-token draft window. The Qwen3.5 27B preset does not enable a separate
-drafter by default: the installed Qwen3.5 4B drafter did not improve speed in
-testing. For another target, set `spec-type = draft-mtp` when the model
-includes MTP heads, or use `spec-type = draft-simple` together with
-`model-draft` for a separate compatible draft model. `LLM_SPEC_DRAFT_N_MAX`
-can override the per-preset draft window for a newly started router.
+For speculative decoding, set `spec-type = draft-mtp` when the model includes
+MTP heads, or use `spec-type = draft-simple` together with `model-draft` for a
+separate compatible draft model. `LLM_SPEC_DRAFT_N_MAX` can override the
+per-preset draft window for a newly started router.
 
 To migrate an already-running single-model daemon, first install the config symlink above, then run these commands on the server host from this repository:
 
@@ -237,9 +251,9 @@ The separate `llm-cli` frontend includes a `manage` command for these endpoints:
 
 ```sh
 llm manage status
-llm manage load --model qwen3.5-9bunc
-llm manage swap --model gemma4-31bunc
-llm manage unload --model gemma4-31bunc
+llm manage load --model my-model
+llm manage swap --model another-model
+llm manage unload --model another-model
 ```
 
 The package's `bin/llm` focuses on prompting and daemon lifecycle and does not
@@ -258,7 +272,7 @@ already running. The CLI starts the daemon automatically. Export
 
 ```sh
 source lib/client.sh
-export LLM_MODEL_NAME=qwen3.5-4bunc
+export LLM_MODEL_NAME=my-model
 call_one "Prompt" "System" 512 0.8 "STOP" 128 '["./notes.txt"]' ./schema.yaml
 stream_one "Prompt" "System" 512
 run_batch "System" 512 0.8 "" "" '[]' ./schema.yaml "Prompt one" "Prompt two"
@@ -274,7 +288,9 @@ output may interleave. A nonempty system prompt is warmed with a one-token
 request before fan-out without a schema; cache reuse and slot selection remain
 server-controlled.
 
-All library requests use `LLM_MODEL_NAME` (default `qwen3.5-4bunc`), including batch warmup and worker processes. For example, `LLM_MODEL_NAME=qwen3.5-9bunc call_one "Prompt" "System" 512` selects that preset.
+All library requests use `LLM_MODEL_NAME` (defaulting to the package's default
+preset), including batch warmup and worker processes. For example,
+`LLM_MODEL_NAME=my-model call_one "Prompt" "System" 512` selects that preset.
 
 Source `lib/daemon.sh` for `get_llm_daemon`, `is_llm_daemon_running`, and
 `stop_llm_daemon`. Stop only acts on a tracked PID matching the configured
@@ -289,7 +305,7 @@ from llm import LLMEngine
 async def main():
     async with LLMEngine(parallel=2) as engine:
         answer = await engine.generate(
-            "What is 2 + 2?", temperature=0, schema="./schema.yaml", model="qwen3.5-4bunc",
+            "What is 2 + 2?", temperature=0, schema="./schema.yaml", model="my-model",
         )
         answers = await engine.generate_parallel(
             ["What is 1 + 1?", "What is 2 + 2?"], system="Be concise.",
@@ -306,9 +322,11 @@ asyncio.run(main())
 `None` uses the corresponding environment variable. Empty
 `system`/`stop_sequence`/`schema` strings and an empty `files` list override
 environment values. Defaults match the CLI: 4096 total tokens, 1024 thinking
-tokens, temperature 0.8, and model `qwen3.5-4bunc`.
+tokens, temperature 0.8, and the package's default model preset.
 
-The keyword-only `model` option selects a preset, overriding `LLM_MODEL_NAME`. `None` uses the environment or `qwen3.5-4bunc`; blank names are rejected. Batch requests and their warmup use the same selected model.
+The keyword-only `model` option selects a preset, overriding `LLM_MODEL_NAME`.
+`None` uses the environment or the package's default preset; blank names are
+rejected. Batch requests and their warmup use the same selected model.
 
 `generate` also accepts a keyword-only integer `seed`. Use
 `await engine.embed(text, model="your-embedding-preset")` to get a single
