@@ -18,6 +18,7 @@ Usage: llm [--stream | --batch | --ensure-daemon | --stop-daemon] [options] [pro
   --parallel N                  LLM_PARALLEL (batch concurrency)
   --ensure-daemon                Start/reuse the server without generating
   --stop-daemon                  Stop the tracked server without generating
+  AI_HUB_URL + AI_HUB_REMOTE=1   Use a remotely managed ai-hub without local startup
   --help
 
 Flags override environment variables. Without a prompt, read stdin.
@@ -114,8 +115,22 @@ fi
 source "$lib_dir/client.sh"
 source "$lib_dir/daemon.sh"
 
+if [[ "${AI_HUB_REMOTE:-}" == 1 && -z "${AI_HUB_URL:-}" ]]; then
+	printf 'AI_HUB_REMOTE=1 requires AI_HUB_URL\n' >&2
+	exit 2
+fi
+
 ensure_ai_hub() {
 	local executable
+	if [[ "${AI_HUB_REMOTE:-}" == 1 ]]; then
+		if [[ "$1" == --stop-daemon ]]; then
+			printf 'Cannot stop a remote ai-hub; manage its service on the server\n' >&2
+			return 2
+		fi
+		curl --silent --show-error --fail --max-time 5 \
+			"${AI_HUB_URL%/}/health" >/dev/null
+		return
+	fi
 	executable="${AI_HUB_COMMAND:-$(command -v ai-hub || true)}"
 	if [[ -z "$executable" ]]; then
 		local candidate

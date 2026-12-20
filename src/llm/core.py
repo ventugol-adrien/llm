@@ -83,6 +83,9 @@ class LLMEngine:
         if not self.sock:
             raise ValueError("sock must be a nonempty socket path")
         self.hub_url = os.environ.get("AI_HUB_URL", "").rstrip("/")
+        self.remote_hub = os.environ.get("AI_HUB_REMOTE") == "1"
+        if self.remote_hub and not self.hub_url:
+            raise ValueError("AI_HUB_REMOTE=1 requires AI_HUB_URL")
 
         self._sem = asyncio.Semaphore(self.parallel)
         self._startup_lock = asyncio.Lock()
@@ -132,6 +135,10 @@ class LLMEngine:
         async with self._startup_lock:
             client = self._get_client()
             if self.hub_url:
+                if self.remote_hub:
+                    response = await client.get("/health", timeout=5.0)
+                    response.raise_for_status()
+                    return
                 try:
                     health = await client.get("/health", timeout=5.0)
                 except httpx.TransportError:

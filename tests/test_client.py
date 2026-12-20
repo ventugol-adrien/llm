@@ -1,4 +1,5 @@
 import base64
+import http.server
 import json
 import os
 from pathlib import Path
@@ -433,6 +434,38 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         result = self.cli("--ensure-daemon", "--stream")
         self.assertEqual(result.returncode, 2)
+
+    def test_remote_hub_uses_http_without_local_startup(self):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.requests = []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            env = {
+                "AI_HUB_URL": url,
+                "AI_HUB_REMOTE": "1",
+                "AI_HUB_COMMAND": "/missing/local/ai-hub",
+            }
+            result = self.cli("hello", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "hello\n")
+            self.assertEqual(server.requests[-1]["model"], "qwen3.5-4b-unc")
+
+            result = self.cli("--ensure-daemon", env=env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            result = self.cli("--stop-daemon", env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Cannot stop a remote ai-hub", result.stderr)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_remote_hub_requires_url(self):
+        result = self.cli("hello", env={"AI_HUB_URL": "", "AI_HUB_REMOTE": "1"})
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("AI_HUB_REMOTE=1 requires AI_HUB_URL", result.stderr)
 
     def test_stop_daemon_cli(self):
         socket = self.directory / "managed.sock"

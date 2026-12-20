@@ -86,6 +86,21 @@ curl --fail-with-body --silent --show-error \
   --data '{"model":"my-model","messages":[{"role":"user","content":"What is 2 + 2?"}],"max_tokens":512,"temperature":0}'
 ```
 
+To use the CLI and Python client through a remotely managed ai-hub, set its URL
+and enable remote mode. This prevents the client from trying to start an
+ai-hub or inference daemon on the client machine:
+
+```sh
+export AI_HUB_URL=https://ai-hub.example.ts.net
+export AI_HUB_REMOTE=1
+./bin/llm --model qwen4-35b-a3b-mtp "Describe a quiet mountain lake"
+```
+
+In remote mode, `--ensure-daemon` checks the hub health endpoint;
+`--stop-daemon` is rejected because the remote service lifecycle belongs to
+the server. Without `AI_HUB_REMOTE=1`, existing local auto-start behavior is
+unchanged.
+
 ## Options
 
 Run `llm --help` for the complete flag list. The prompt options are:

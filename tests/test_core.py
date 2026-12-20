@@ -73,6 +73,35 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await engine.close()
 
+    async def test_remote_ai_hub_checks_health_without_starting_local_service(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request.url.path)
+            return httpx.Response(200, json={"status": "ok"})
+
+        with patch.dict(
+            os.environ,
+            {"AI_HUB_URL": "https://hub.example.test", "AI_HUB_REMOTE": "1"},
+        ):
+            engine = LLMEngine(parallel=1)
+            engine._client = httpx.AsyncClient(
+                base_url=engine.hub_url,
+                transport=httpx.MockTransport(handler),
+            )
+            try:
+                with patch("llm.core.asyncio.create_subprocess_exec") as start:
+                    await engine.ensure_started()
+                    start.assert_not_awaited()
+                self.assertEqual(requests, ["/health"])
+            finally:
+                await engine.close()
+
+    async def test_remote_ai_hub_requires_url(self):
+        with patch.dict(os.environ, {"AI_HUB_URL": "", "AI_HUB_REMOTE": "1"}):
+            with self.assertRaisesRegex(ValueError, "AI_HUB_REMOTE=1 requires AI_HUB_URL"):
+                LLMEngine(parallel=1)
+
     async def test_seed_and_embedding(self):
         await self.engine.generate("describe", seed=42)
         self.assertEqual(self.server.requests[-1]["seed"], 42)
