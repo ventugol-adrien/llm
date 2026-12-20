@@ -58,6 +58,21 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(expected["reasoning_budget_tokens"], 1024)
         self.assertEqual(expected["model"], "qwen3.5-4bunc")
 
+    async def test_ai_hub_uses_http_and_registered_default_preset(self):
+        with patch.dict(
+            os.environ,
+            {"AI_HUB_URL": "http://127.0.0.1:7870", "LLM_MODEL_NAME": ""},
+        ):
+            engine = LLMEngine(parallel=1)
+            try:
+                self.assertEqual(str(engine._get_client().base_url), "http://127.0.0.1:7870")
+                payload = engine._payload(
+                    "hello", None, None, None, None, None, None, None
+                )
+                self.assertEqual(payload["model"], "qwen3.5-4b-unc")
+            finally:
+                await engine.close()
+
     async def test_seed_and_embedding(self):
         await self.engine.generate("describe", seed=42)
         self.assertEqual(self.server.requests[-1]["seed"], 42)

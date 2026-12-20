@@ -22,7 +22,8 @@ def _integer(value: int, name: str, minimum: int = -1) -> int:
 
 
 def _model_name(model: str | None) -> str:
-    model = model if model is not None else os.environ.get("LLM_MODEL_NAME") or "qwen3.5-4bunc"
+    default = "qwen3.5-4b-unc" if os.environ.get("AI_HUB_URL") else "qwen3.5-4bunc"
+    model = model if model is not None else os.environ.get("LLM_MODEL_NAME") or default
     if not isinstance(model, str) or not model.strip():
         raise ValueError("model must be a nonempty name")
     return model
@@ -81,6 +82,7 @@ class LLMEngine:
         self.sock = sock if sock is not None else os.environ.get("SOCK") or f"{run_dir}/llama-shared.sock"
         if not self.sock:
             raise ValueError("sock must be a nonempty socket path")
+        self.hub_url = os.environ.get("AI_HUB_URL", "").rstrip("/")
 
         self._sem = asyncio.Semaphore(self.parallel)
         self._startup_lock = asyncio.Lock()
@@ -92,13 +94,22 @@ class LLMEngine:
                 max_keepalive_connections=self.parallel * 2,
                 max_connections=self.parallel * 4,
             )
-            transport = httpx.AsyncHTTPTransport(uds=self.sock, limits=limits, trust_env=False)
-            self._client = httpx.AsyncClient(
-                base_url=os.environ.get("LLM_BASE_URL") or "http://localhost",
-                transport=transport,
-                timeout=httpx.Timeout(150.0, connect=5.0),
-                headers={"Accept-Encoding": "identity"},
-            )
+            if self.hub_url:
+                self._client = httpx.AsyncClient(
+                    base_url=self.hub_url,
+                    limits=limits,
+                    timeout=httpx.Timeout(150.0, connect=5.0),
+                    headers={"Accept-Encoding": "identity"},
+                    trust_env=False,
+                )
+            else:
+                transport = httpx.AsyncHTTPTransport(uds=self.sock, limits=limits, trust_env=False)
+                self._client = httpx.AsyncClient(
+                    base_url=os.environ.get("LLM_BASE_URL") or "http://localhost",
+                    transport=transport,
+                    timeout=httpx.Timeout(150.0, connect=5.0),
+                    headers={"Accept-Encoding": "identity"},
+                )
         return self._client
 
     async def __aenter__(self) -> "LLMEngine":
@@ -120,6 +131,37 @@ class LLMEngine:
     async def ensure_started(self) -> None:
         async with self._startup_lock:
             client = self._get_client()
+            if self.hub_url:
+                try:
+                    health = await client.get("/health", timeout=5.0)
+                except httpx.TransportError:
+                    health = None
+                if health is not None and health.status_code == 200:
+                    return
+                candidates = (
+                    Path(__file__).resolve().parents[2].parent
+                    / "ai-hub" / ".venv" / "bin" / "ai-hub",
+                )
+                executable = next(
+                    (str(path) for path in candidates if path.is_file() and os.access(path, os.X_OK)),
+                    None,
+                )
+                executable = (
+                    os.environ.get("AI_HUB_COMMAND")
+                    or executable
+                    or shutil.which("ai-hub")
+                )
+                if executable is None:
+                    raise FileNotFoundError("Cannot find the ai-hub CLI")
+                process = await asyncio.create_subprocess_exec(
+                    executable, "--ensure-daemon", stdout=subprocess.DEVNULL,
+                )
+                status = await process.wait()
+                if status:
+                    raise subprocess.CalledProcessError(status, [executable, "--ensure-daemon"])
+                response = await client.get("/health", timeout=5.0)
+                response.raise_for_status()
+                return
             if Path(self.sock).exists():
                 try:
                     health = await client.get("/health", timeout=5.0)
@@ -156,6 +198,11 @@ class LLMEngine:
 
     async def unload_all(self) -> None:
         """Unload every active model and wait for its process to exit."""
+        if self.hub_url:
+            await self.ensure_started()
+            response = await self._get_client().post("/unload/llm")
+            response.raise_for_status()
+            return
         acquired = 0
         try:
             for _ in range(self.parallel):

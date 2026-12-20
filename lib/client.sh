@@ -30,7 +30,9 @@ _llm_payload() (
 	local files="${7-${LLM_FILES:-[]}}"
 	local schema="${8-${LLM_SCHEMA:-}}"
 	local stream="${9:-false}"
-	local model="${LLM_MODEL_NAME:-qwen3.5-4bunc}"
+	local default_model=qwen3.5-4bunc
+	if [[ -n "${AI_HUB_URL:-}" ]]; then default_model=qwen3.5-4b-unc; fi
+	local model="${LLM_MODEL_NAME:-$default_model}"
 	if [[ "$model" != *[![:space:]]* ]]; then
 		printf 'model must be a nonempty name\n' >&2
 		return 1
@@ -112,7 +114,19 @@ _llm_payload() (
 call_one() (
 	set -o pipefail
 	local payload sock_target="${SOCK:-${XDG_RUNTIME_DIR:-/tmp/llm-$(id -u)}/llama-shared.sock}"
+	local hub_url="${AI_HUB_URL:-}"
 	payload=$(_llm_payload "$@") || return
+	if [[ -n "$hub_url" ]]; then
+		curl --silent --show-error --fail-with-body \
+			-H 'Content-Type: application/json' --data-binary @- \
+			"${hub_url%/}/v1/chat/completions" <<<"$payload" |
+			jq -er '
+				if .error then error(.error | tostring)
+				elif (.choices[0].message.content | type) == "string" then .choices[0].message.content
+				else error("response has no assistant text content") end
+			'
+		return
+	fi
 	curl --silent --show-error --fail-with-body --unix-socket "$sock_target" \
 		-H 'Content-Type: application/json' --data-binary @- \
 		http://localhost/v1/chat/completions <<<"$payload" |
@@ -126,10 +140,32 @@ call_one() (
 stream_one() (
 	set -o pipefail
 	local payload sock_target="${SOCK:-${XDG_RUNTIME_DIR:-/tmp/llm-$(id -u)}/llama-shared.sock}"
+	local hub_url="${AI_HUB_URL:-}"
 	payload=$(_llm_payload "${1:?prompt is required}" "${2-${LLM_SYSTEM:-}}" \
 		"${3-${LLM_MAX_TOKENS:-}}" "${4-${LLM_TEMPERATURE:-0.8}}" \
 		"${5-${LLM_STOP_SEQUENCE:-}}" "${6-${LLM_MAX_THINKING_TOKENS:-}}" \
 		"${7-${LLM_FILES:-[]}}" "${8-${LLM_SCHEMA:-}}" true) || return
+	if [[ -n "$hub_url" ]]; then
+		curl --silent --show-error --fail-with-body --no-buffer \
+			-H 'Content-Type: application/json' --data-binary @- \
+			"${hub_url%/}/v1/chat/completions" <<<"$payload" |
+			jq --unbuffered -Rnj '
+				foreach ((inputs | sub("\r$"; "") | select(startswith("data:")) |
+					ltrimstr("data:") | ltrimstr(" ") |
+					if . == "[DONE]" then {done:true} else fromjson end), null) as $event
+					(false;
+						if $event == null then
+							if . then . else error("stream ended without [DONE]") end
+						elif $event.done then true else . end;
+						if $event == null or $event.done then empty
+						elif $event.error then error($event.error | tostring)
+						elif ($event.choices | type) != "array" then error("invalid stream event")
+						else $event.choices[0].delta.content // empty end
+					)
+				' || return
+		printf '\n'
+		return
+	fi
 	curl --silent --show-error --fail-with-body --no-buffer --unix-socket "$sock_target" \
 		-H 'Content-Type: application/json' --data-binary @- \
 		http://localhost/v1/chat/completions <<<"$payload" |
@@ -156,6 +192,8 @@ run_batch() (
 	local temperature="${3-${LLM_TEMPERATURE:-0.8}}" stop_sequence="${4-${LLM_STOP_SEQUENCE:-}}"
 	local thinking="${5-${LLM_MAX_THINKING_TOKENS:-}}" files="${6-${LLM_FILES:-[]}}"
 	local schema="${7-${LLM_SCHEMA:-}}" parallel="${LLM_PARALLEL:-4}"
+	local default_model=qwen3.5-4bunc
+	if [[ -n "${AI_HUB_URL:-}" ]]; then default_model=qwen3.5-4b-unc; fi
 	if [[ ! "$parallel" =~ ^[1-9][0-9]*$ ]]; then
 		printf 'LLM_PARALLEL must be a positive integer\n' >&2
 		return 1
@@ -168,7 +206,7 @@ run_batch() (
 		SOCK="${XDG_RUNTIME_DIR:-/tmp/llm-$(id -u)}/llama-shared.sock"
 	fi
 	export SOCK _LLM_CLIENT_DIR
-	export LLM_MODEL_NAME="${LLM_MODEL_NAME:-qwen3.5-4bunc}"
+	export LLM_MODEL_NAME="${LLM_MODEL_NAME:-$default_model}"
 	export -f _llm_payload _llm_schema_format call_one
 	if (($# > 0)); then
 		printf '%s\0' "$@"

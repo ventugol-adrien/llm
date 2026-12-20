@@ -114,15 +114,30 @@ fi
 source "$lib_dir/client.sh"
 source "$lib_dir/daemon.sh"
 
+ensure_ai_hub() {
+	local executable
+	executable="${AI_HUB_COMMAND:-$(command -v ai-hub || true)}"
+	if [[ -z "$executable" ]]; then
+		local candidate
+		candidate="$(dirname -- "$prefix")/ai-hub/.venv/bin/ai-hub"
+		[[ -x "$candidate" ]] && executable="$candidate"
+	fi
+	if [[ -z "$executable" ]]; then
+		printf 'AI_HUB_URL is set but ai-hub was not found\n' >&2
+		return 127
+	fi
+	"$executable" "$1"
+}
+
 if [[ "$mode" == ensure-daemon || "$mode" == stop-daemon ]]; then
 	if ((${#prompts[@]})); then
 		printf '%s\n' "--$mode does not accept prompts" >&2
 		exit 2
 	fi
 	if [[ "$mode" == stop-daemon ]]; then
-		stop_llm_daemon
+		if [[ -n "${AI_HUB_URL:-}" ]]; then ensure_ai_hub --stop-daemon; else stop_llm_daemon; fi
 	else
-		get_llm_daemon
+		if [[ -n "${AI_HUB_URL:-}" ]]; then ensure_ai_hub --ensure-daemon; else get_llm_daemon; fi
 	fi
 	exit 0
 fi
@@ -131,7 +146,7 @@ options=("$system" "$max_tokens" "$temperature" "$stop_sequence" "$thinking" "$f
 if [[ "$mode" == batch ]]; then
 	export LLM_PARALLEL="${LLM_PARALLEL:-1}"
 	_llm_payload "." "${options[@]}" >/dev/null
-	get_llm_daemon
+	if [[ -n "${AI_HUB_URL:-}" ]]; then ensure_ai_hub --ensure-daemon; else get_llm_daemon; fi
 	run_batch "${options[@]}" "${prompts[@]}"
 else
 	if ((${#prompts[@]})); then
@@ -144,7 +159,7 @@ else
 		exit 2
 	fi
 	_llm_payload "$prompt" "${options[@]}" >/dev/null
-	get_llm_daemon
+	if [[ -n "${AI_HUB_URL:-}" ]]; then ensure_ai_hub --ensure-daemon; else get_llm_daemon; fi
 	if [[ "$mode" == stream ]]; then
 		stream_one "$prompt" "${options[@]}"
 	else
