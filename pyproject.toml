@@ -1,6 +1,6 @@
 [project]
 name = "llm"
-version = "0.3.0"
+version = "0.4.0"
 description = "High-speed unified LLM server, CLI, and library"
 readme = "README.md"
 authors = [{ name = "Adrien Ventugol", email = "ventugol.adrien@gmail.com" }]

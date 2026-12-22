@@ -361,6 +361,30 @@ class LLMEngine:
             raise ValueError("expected a nonempty finite embedding vector")
         return vector
 
+    async def embed_tokens(self, tokens: Sequence[int], *, model: str) -> list[list[float]]:
+        """Return unpooled hidden states for an already tokenized sequence."""
+        ids = [_integer(token, "token", 0) for token in tokens]
+        if not ids:
+            raise ValueError("a nonempty token sequence is required")
+        payload = {"model": _model_name(model), "input": ids}
+        await self.ensure_started()
+        async with self._sem:
+            response = await self._get_client().post("/embeddings", json=payload)
+            response.raise_for_status()
+        body = response.json()
+        if not isinstance(body, list) or len(body) != 1 or not isinstance(body[0], dict):
+            raise ValueError("expected one unpooled embedding response")
+        rows = body[0].get("embedding")
+        if not isinstance(rows, list) or len(rows) != len(ids):
+            raise ValueError("expected one embedding per input token")
+        for row in rows:
+            if not isinstance(row, list) or not row or len(row) != len(rows[0]) or not all(
+                isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+                for x in row
+            ):
+                raise ValueError("expected a rectangular finite token embedding matrix")
+        return rows
+
     async def generate_parallel(
         self, prompts: Sequence[str], system: str | None = None, max_tokens: int | None = None,
         temperature: float | None = None, stop_sequence: str | None = None,

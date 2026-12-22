@@ -347,6 +347,61 @@ rejected. Batch requests and their warmup use the same selected model.
 `await engine.embed(text, model="your-embedding-preset")` to get a single
 vector from `/v1/embeddings`. The selected preset must support embeddings.
 
+For MOSS conditioning, use `await engine.embed_tokens(token_ids, model="qwen3.5-9b-moss")`.
+This sends already formatted token IDs to native `/embeddings` and returns one
+unpooled vector per token, not a sentence vector. The native endpoint must be
+reachable; the OpenAI-compatible route cannot return these states.
+
+Example conditioning and two-image refinement presets for `models.ini`:
+
+```ini
+[qwen3.5-9b-moss]
+model = /absolute/path/to/qwen3.5-9b.gguf
+embedding = true
+pooling = none
+embd-normalize = -1
+no-mmproj = true
+override-tensor = ^output\.weight$=CPU
+ctx-size = 4096
+parallel = 1
+batch-size = 4096
+ubatch-size = 4096
+
+[qwen3.5-9b-refine]
+model = /absolute/path/to/qwen3.5-9b.gguf
+mmproj = /absolute/path/to/mmproj.gguf
+ctx-size = 8192
+parallel = 1
+n-gpu-layers = 99
+fit = off
+reasoning = off
+temp = 0.2
+```
+
+For `qwen3-vl-8b-refine`, use the Qwen3-VL-8B Instruct Q4_K_M model and
+matching F16 projector with the same refinement settings except `reasoning`.
+For `qwen4-35b-a3b-refine`, use Qwen4-35B-A3B UD-Q4_K_XL and its BF16
+projector, and add these settings to leave room for MOSS on a 30 GiB GPU:
+
+```ini
+lazy-mode = on
+override-tensor = per_layer_token_embd=CPU
+n-cpu-moe = 34
+cache-type-k = q8_0
+cache-type-v = q8_0
+```
+
+With `LLM_MODELS_MAX=1` (default), switching presets reloads the model rather
+than keeping two copies resident. KV cache does not persist across reloads.
+Unpooled requests must fit one microbatch. Smaller `batch-size` and `ubatch-size`
+reduce workspace memory but limit the formatted token count.
+
+```sh
+llm --model qwen3.5-9b-refine --temperature 0.2 \
+  --file reference.png --file candidate.png \
+  'First image: reference. Second: candidate. Revise the prompt "a tram" to match the reference. Return only the revised prompt.'
+```
+
 Use `await engine.unload_all()` to unload active models while keeping the
 router running. It waits for each model process to exit before returning, then
 checks that no models remain active. This engine's in-flight requests finish

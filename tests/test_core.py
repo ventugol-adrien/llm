@@ -121,6 +121,22 @@ class CoreTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "embedding vector"):
             await self.engine.embed("invalid", model="embedding")
 
+    async def test_unpooled_embeddings_preserve_tokens(self):
+        rows = [[1.0, 2.0], [3.0, -4.0]]
+        def handler(request):
+            if request.url.path == "/health":
+                return httpx.Response(200)
+            self.assertEqual(request.url.path, "/embeddings")
+            self.assertEqual(json.loads(request.content), {"model": "encoder", "input": [17, 0]})
+            return httpx.Response(200, json=[{"index": 0, "embedding": rows}])
+
+        await self.engine.close()
+        self.engine._client = httpx.AsyncClient(base_url="http://localhost", transport=httpx.MockTransport(handler))
+        self.assertEqual(await self.engine.embed_tokens([17, 0], model="encoder"), rows)
+        for rows in ([[1.0]], [1.0, 2.0], [[1.0], [1.0, 2.0]], [[True], [1.0]]):
+            with self.assertRaises(ValueError):
+                await self.engine.embed_tokens([17, 0], model="encoder")
+
     async def test_unload_all_waits_for_active_models(self):
         states = {"loaded-model": "loaded", "sleeping-model": "sleeping", "cold-model": "unloaded"}
         unloaded = []
